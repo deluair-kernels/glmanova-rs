@@ -129,6 +129,21 @@ pub struct DesignLayout {
 }
 
 impl DesignLayout {
+    pub(crate) fn validate(&self, data: &FactorialDataset) -> Result<()> {
+        if self.total_cols == 0
+            || self.factors.len() != data.n_factors()
+            || self.covariate_names != data.covariate_names
+            || self.factors.iter().zip(&data.factors).any(|(a, b)| {
+                a.name != b.name || a.num_levels != b.num_levels || a.level_names != b.level_names
+            })
+        {
+            return Err(GlmError::InvalidInput(
+                "design does not match dataset".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn new(
         factors: Vec<FactorSpec>,
         covariate_names: Vec<String>,
@@ -178,6 +193,16 @@ impl DesignLayout {
         covariate_names: Vec<String>,
         include_intercept: bool,
     ) -> Result<Self> {
+        // The expanded design stores several dense p x p matrices.
+        let width = factors
+            .iter()
+            .try_fold(1usize, |n, f| n.checked_mul(f.num_levels.checked_add(1)?))
+            .and_then(|n| n.checked_add(covariate_names.len()));
+        if width.is_none_or(|p| p > 4096) {
+            return Err(GlmError::InvalidInput(
+                "full factorial exceeds 4096 columns".into(),
+            ));
+        }
         let mut terms = Vec::new();
         if include_intercept {
             terms.push(ModelTerm::intercept());
@@ -345,6 +370,9 @@ impl FactorialDataset {
                 n_obs,
                 nd
             )));
+        }
+        if responses.iter().chain(&covariates).any(|x| !x.is_finite()) {
+            return Err(GlmError::InvalidInput("nonfinite numeric input".into()));
         }
         // Validate factor code bounds
         for i in 0..n_obs {

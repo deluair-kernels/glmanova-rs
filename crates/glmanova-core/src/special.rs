@@ -392,6 +392,9 @@ pub fn chi2_cdf(x: f64, df: f64) -> f64 {
 /// F-distribution survival function P(F >= f_val) for F(df1, df2).
 #[inline]
 pub fn f_sf(f_val: f64, df1: f64, df2: f64) -> f64 {
+    if f_val.is_nan() {
+        return f64::NAN;
+    }
     if !f_val.is_finite() {
         return if f_val.is_sign_positive() { 0.0 } else { 1.0 };
     }

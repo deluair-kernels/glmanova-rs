@@ -8,8 +8,8 @@ Compares:
 
 Asserts identical numerical checksums across all three implementations, runs deep
 statistical parity checks (empty-cell Type I-IV, Levene/BF, Box's M, Mauchly/GG/HF,
-MANOVA, Studentized Range, Dunnett, CLI JSON end-to-end), and writes real measured
-results to `benchmarks/results.json`.
+MANOVA, CLI JSON end-to-end), and writes real measured
+results to `target/legacy.json`.
 """
 
 import json
@@ -511,12 +511,12 @@ def bench_py(fn, warmup=3, runs=15):
 def assert_close(label: str, a: float, b: float, rtol: float = 1e-8, atol: float = 1e-10):
     diff = abs(a - b)
     scale = max(abs(a), abs(b), 1.0)
-    if diff > rtol * scale + atol:
+    if not (math.isfinite(a) and math.isfinite(b)) or diff > rtol * scale + atol:
         raise AssertionError(f"PARITY FAIL [{label}]: {a:.12g} vs {b:.12g} (diff={diff:.3e})")
 
 
 def run_extra_parity_checks(root: Path):
-    """Verify CLI end-to-end JSON on empty-cell 2x3 dataset & SciPy Dunnett/Studentized-Range parity."""
+    """Verify CLI end-to-end JSON on empty-cell 2x3 dataset."""
     cli = root / "target" / "release" / "glmanova"
     with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False) as f:
         f.write("A,B,Y\n")
@@ -539,7 +539,7 @@ def run_extra_parity_checks(root: Path):
             parsed = json.loads(out)
             assert parsed["n_obs"] == 12
             assert parsed["error_df"] == 7
-            assert_close(f"CLI empty-cell error_ss ({ss_type})", parsed["error_ss"], 22.0, rtol=1e-9)
+            assert_close(f"CLI empty-cell error_ss ({ss_type})", parsed["error_ss"], 22.0, rtol=1e-10)
             if ss_type == "IV":
                 b_row = [r for r in parsed["rows"] if r["source"] == "B"][0]
                 # Exact one-way SS among (0,0)=[10,12], (0,1)=[20,22,24], (0,2)=[35,39]
@@ -547,7 +547,7 @@ def run_extra_parity_checks(root: Path):
                 all_v = np.concatenate(vals)
                 gm = all_v.mean()
                 exp_b = sum(len(v) * (v.mean() - gm) ** 2 for v in vals)
-                assert_close("CLI empty-cell Type IV B SS", b_row["ss"], exp_b, rtol=1e-9)
+                assert_close("CLI empty-cell Type IV B SS", b_row["ss"], exp_b, rtol=1e-10)
     finally:
         os.unlink(csv_path)
 
@@ -597,13 +597,13 @@ def main():
         cw = c_out["workloads"][name]
         pw = py_workloads[name]
 
-        assert_close(f"{name} Rust vs C checksum", rw["checksum"], cw["checksum"], rtol=1e-9)
-        assert_close(f"{name} Rust vs Python checksum", rw["checksum"], pw["checksum"], rtol=1e-8)
+        assert_close(f"{name} Rust vs C checksum", rw["checksum"], cw["checksum"], rtol=1e-10)
+        assert_close(f"{name} Rust vs Python checksum", rw["checksum"], pw["checksum"], rtol=1e-10)
 
         # Element-wise detail parity Rust vs Python/SciPy
         max_detail_rel = 0.0
-        for idx, (rv, pv) in enumerate(zip(rw["details"], pw["details"])):
-            assert_close(f"{name} detail[{idx}]", rv, pv, rtol=1e-7, atol=1e-9)
+        for idx, (rv, pv) in enumerate(zip(rw["details"], pw["details"], strict=True)):
+            assert_close(f"{name} detail[{idx}]", rv, pv, rtol=1e-10, atol=0)
             rel = abs(rv - pv) / max(abs(rv), abs(pv), 1.0)
             if rel > max_detail_rel:
                 max_detail_rel = rel
@@ -659,7 +659,7 @@ def main():
         "parity_status": "PASS",
     }
 
-    out_path = root / "benchmarks" / "results.json"
+    out_path = root / "target" / "legacy.json"
     out_path.write_text(json.dumps(results, indent=2) + "\n")
     print(f"[check.py] ALL PARITY CHECKS PASSED. Wrote {out_path}")
     for name, w in summary_workloads.items():

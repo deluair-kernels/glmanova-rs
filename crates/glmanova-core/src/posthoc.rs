@@ -14,7 +14,7 @@ use crate::special::{
 };
 
 /// Single Estimated Marginal Mean (Least-Squares Mean) entry.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct EmmeanEntry {
     pub level_indices: Vec<usize>,
     pub label: String,
@@ -30,7 +30,7 @@ pub struct EmmeanEntry {
 }
 
 /// Collection of Estimated Marginal Means for a target factor or factor interaction.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct EmmeansTable {
     pub response_name: String,
     pub target_factors: Vec<String>,
@@ -40,7 +40,7 @@ pub struct EmmeansTable {
 }
 
 /// Post-hoc multiple comparison procedure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PostHocMethod {
     TukeyHsd,
     GamesHowell,
@@ -54,7 +54,7 @@ pub enum PostHocMethod {
 }
 
 /// Single pairwise post-hoc contrast result.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct PairwiseContrast {
     pub group_i: usize,
     pub group_j: usize,
@@ -72,7 +72,7 @@ pub struct PairwiseContrast {
 }
 
 /// Full post-hoc comparison table.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct PostHocTable {
     pub method: PostHocMethod,
     pub alpha: f64,
@@ -91,6 +91,16 @@ impl FittedGlm {
     ) -> Result<EmmeansTable> {
         if dv_idx >= self.n_responses {
             return Err(GlmError::InvalidInput("invalid dv_idx for emmeans".into()));
+        }
+        if !(alpha > 0. && alpha < 1.)
+            || target_factors
+                .iter()
+                .enumerate()
+                .any(|(i, f)| target_factors[..i].contains(f))
+        {
+            return Err(GlmError::InvalidInput(
+                "invalid alpha or duplicate EMMEANS factor".into(),
+            ));
         }
         if target_factors.is_empty() {
             return Err(GlmError::InvalidInput(
@@ -158,8 +168,8 @@ impl FittedGlm {
             let weight = 1.0 / n_other_combos as f64;
             let mut obs_n = 0usize;
 
+            let mut full_levels = vec![0usize; nf];
             for other_idx in 0..n_other_combos {
-                let mut full_levels = vec![0usize; nf];
                 for (i, &f) in target_factors.iter().enumerate() {
                     full_levels[f] = t_levels[i];
                 }
@@ -250,6 +260,15 @@ impl FittedGlm {
         method: PostHocMethod,
         alpha: f64,
     ) -> Result<PostHocTable> {
+        if dv_idx >= self.n_responses
+            || !(alpha > 0. && alpha < 1.)
+            || emmeans
+                .entries
+                .iter()
+                .any(|e| e.contrast_vec.len() != self.layout.total_cols)
+        {
+            return Err(GlmError::InvalidInput("invalid post-hoc input".into()));
+        }
         if matches!(method, PostHocMethod::GamesHowell) {
             return Err(GlmError::InvalidInput(
                 "Games-Howell requires unpooled per-group sample variances; use posthoc_groups()"
@@ -289,15 +308,31 @@ impl FittedGlm {
                         "Dunnett control_index out of range".into(),
                     ));
                 }
-                let nc = entries[control_index].observed_n.max(1) as f64;
-                let treat_indices: Vec<usize> = (0..k).filter(|&i| i != control_index).collect();
-                let rhos: Vec<f64> = treat_indices
-                    .iter()
-                    .map(|&i| {
-                        let ni = entries[i].observed_n.max(1) as f64;
-                        ni / (ni + nc)
-                    })
+                if !entries[control_index].estimable {
+                    return Err(GlmError::NonEstimable("Dunnett control".into()));
+                }
+                let control_var = entries[control_index].std_error.powi(2);
+                let treat_indices: Vec<usize> = (0..k)
+                    .filter(|&i| i != control_index && entries[i].estimable)
                     .collect();
+                if treat_indices.is_empty() {
+                    return Err(GlmError::NonEstimable(
+                        "no estimable Dunnett comparisons".into(),
+                    ));
+                }
+                let mut rhos: Vec<f64> = treat_indices
+                    .iter()
+                    .map(|&i| Ok((control_var / pair_se(i, control_index)?.powi(2)).clamp(0., 1.)))
+                    .collect::<Result<_>>()?;
+                if treat_indices.len() == 2 {
+                    // With two differences their correlation is determined by three pair variances.
+                    let (i, j) = (treat_indices[0], treat_indices[1]);
+                    let (a, b) = (pair_se(i, control_index)?, pair_se(j, control_index)?);
+                    let corr = (a * a + b * b - pair_se(i, j)?.powi(2)) / (2. * a * b);
+                    if two_sided || corr >= 0. {
+                        rhos.fill(corr.abs().min(1.));
+                    }
+                }
                 let d_crit = dunnett_quantile(1.0 - alpha, &rhos, df_e, two_sided);
 
                 for &i in &treat_indices {
@@ -412,7 +447,7 @@ impl FittedGlm {
 
 /// Group-level summary statistics for direct one-way / cell-level post-hoc procedures
 /// (supports ALL 6 methods including Games-Howell unequal-variance contrasts).
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct GroupSummary {
     pub label: String,
     pub n: usize,
@@ -495,6 +530,17 @@ pub fn posthoc_from_summaries(
     if k < 2 {
         return Err(GlmError::InvalidInput(
             "post-hoc requires at least 2 non-empty groups".into(),
+        ));
+    }
+    if !(alpha > 0. && alpha < 1.)
+        || summaries.iter().any(|s| {
+            s.n == 0
+                || !s.mean.is_finite()
+                || (s.n > 1 && (!s.variance.is_finite() || s.variance < 0.))
+        })
+    {
+        return Err(GlmError::InvalidInput(
+            "invalid group summary or alpha".into(),
         ));
     }
     let total_n: usize = summaries.iter().map(|s| s.n).sum();

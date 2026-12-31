@@ -10,7 +10,7 @@ use crate::linalg::{generalized_eigen_he, Matrix};
 use crate::special::f_sf;
 
 /// One multivariate test criterion (Pillai, Wilks, Hotelling-Lawley, or Roy).
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct MultivariateCriterion {
     pub name: &'static str,
     pub value: f64,
@@ -23,7 +23,7 @@ pub struct MultivariateCriterion {
 }
 
 /// Complete multivariate test results for one model effect.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct ManovaEffect {
     pub source: String,
     pub hypothesis_df: usize,
@@ -37,7 +37,7 @@ pub struct ManovaEffect {
 }
 
 /// Full MANOVA result across all model effects plus optional univariate follow-ups.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct ManovaResult {
     pub ss_type: SsType,
     pub response_names: Vec<String>,
@@ -85,6 +85,9 @@ pub fn multivariate_tests_from_he(
         });
     }
 
+    if df_e < p || crate::linalg::cholesky(e).is_err() {
+        return Err(crate::GlmError::SingularMatrix("MANOVA requires positive definite residual SSCP; check redundant responses and residual df".into()));
+    }
     let all_eigs = generalized_eigen_he(h, e)?;
     let eigs: Vec<f64> = all_eigs.into_iter().take(s).collect();
 
@@ -114,7 +117,8 @@ pub fn multivariate_tests_from_he(
     let pillai_eta = (pillai_v / sf).clamp(0.0, 1.0);
 
     // 2. Wilks' Lambda: Lambda = prod 1 / (1 + lambda_i), Rao's F approximation
-    let wilks_l: f64 = eigs.iter().map(|&lam| 1.0 / (1.0 + lam)).product();
+    let log_lambda = -eigs.iter().map(|x| x.ln_1p()).sum::<f64>();
+    let wilks_l = log_lambda.exp();
     let r = v_e - (pf - qf + 1.0) * 0.5;
     let u = (pf * qf - 2.0) * 0.25;
     let denom_t = pf * pf + qf * qf - 5.0;
@@ -127,7 +131,7 @@ pub fn multivariate_tests_from_he(
     let wilks_df2 = r * t - 2.0 * u;
     let lam_pow = wilks_l.powf(1.0 / t);
     let wilks_f = if lam_pow > 1e-15 && wilks_df1 > 0.0 && wilks_df2 > 0.0 {
-        ((1.0 - lam_pow) / lam_pow) * (wilks_df2 / wilks_df1)
+        (-log_lambda / t).exp_m1() * (wilks_df2 / wilks_df1)
     } else if wilks_l < 1.0 {
         f64::INFINITY
     } else {
@@ -138,7 +142,7 @@ pub fn multivariate_tests_from_he(
     } else {
         f64::NAN
     };
-    let wilks_eta = (1.0 - wilks_l.powf(1.0 / sf)).clamp(0.0, 1.0);
+    let wilks_eta = (-(log_lambda / sf).exp_m1()).clamp(0.0, 1.0);
 
     // 3. Hotelling-Lawley Trace: T = sum lambda_i (Pillai / SPSS / R exact F formula)
     let hl_t: f64 = eigs.iter().sum();
@@ -254,6 +258,7 @@ impl FittedGlm {
         layout: DesignLayout,
         ss_type: SsType,
     ) -> Result<(Self, ManovaResult, BoxMResult)> {
+        layout.validate(data)?;
         let (stats, cell_sscps) = build_gram_and_cell_sscp(data, &layout);
         let box_m = if !cell_sscps.is_empty() {
             box_m_from_cell_sscps(&stats.cell_counts, &cell_sscps)?
@@ -263,12 +268,11 @@ impl FittedGlm {
                 .collect();
             box_m_test(&cell_ids, &data.responses, data.n_responses())?
         };
-        let glm = Self::from_sufficient_stats(
-            data.n_obs,
-            data.response_names.clone(),
-            layout,
-            stats,
-        )?;
+        let glm = if data.n_covariates() > 0 {
+            Self::fit_svd(data, layout, stats)?
+        } else {
+            Self::from_sufficient_stats(data.n_obs, data.response_names.clone(), layout, stats)?
+        };
         let manova = glm.manova(ss_type)?;
         Ok((glm, manova, box_m))
     }

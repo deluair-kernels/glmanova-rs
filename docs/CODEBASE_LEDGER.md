@@ -1,62 +1,26 @@
-# Codebase Ledger — `glmanova-rs`
+# glmanova-rs codebase ledger
 
-Authoritative module map, numerical algorithms, verified invariants, and local verification receipts.
+## Architecture and numerical conventions, 2026-12-31
 
-## Workspace Layout
+* `glmanova-core/src/design.rs` stores row-major observations with zero-based factor codes. The CLI preserves order of first appearance after listwise deletion. The overparameterized full design includes the intercept, covariates, main effects and interactions in increasing order. The expanded width limit is 4,096 including the intercept.
+* `glm.rs` uses shifted sufficient statistics, a generalized Cholesky inverse and row reduction for ordinary factor-only models. The general fit switches to SVD for covariates or near-zero residual sums of squares. In `svd.rs`, recursive within-cell contrasts eliminate categorical columns. QR compresses the remaining covariate and response rows before stacking with weighted cell means. Factor-by-covariate and higher covariate products use a dense fallback. Rank uses column equilibration and a threshold of the largest singular value times machine epsilon times max(N, P). Residual df always uses the original observation count.
+* Types I and II project sequential or marginal increments. The compact path reorthogonalizes twice. Types III and IV construct estimable functions from a row-space basis. Empty cells can leave zero df and non-estimable marginal means. Level order can change Type IV hypotheses.
+* `inference.rs` forms a thin SVD for contrast weights and leverage. HC1 scales HC0 by N/(N−rank). CRV1 uses G/(G−1) times (N−1)/(N−rank). CRV2 applies the inverse square root of each residual projection block. CRV3 uses the inverse block with (G−1)/G scaling. Both adjustments operate in rank space and reject unit cluster leverage. HAC has no df multiplier. Wild-bootstrap SEs use sample variance over fixed-design Rademacher draws.
+* `manova.rs` computes the four criteria with log-domain Wilks calculations and rejects singular error matrices. `repeated.rs` uses Helmert products. `diagnostics.rs` implements variance and covariance checks. `posthoc.rs` and `special.rs` compute marginal means and adjusted contrasts. Games–Howell needs raw group variances.
+* `glmanova-cli/src/main.rs` uses the csv and serde_json crates. JSON results include available diagnostics and requested marginal means. Missingness checks cover only selected variables. The library rejects nonfinite responses and covariates.
+* `grouped.rs` is the separate, allocation-free interaction kernel for pregrouped K × 2 cells. It has no covariates or empty cells. It uses 16 lanes per reduction, blocks of 4,096 values and a second central-moment pass when subtraction loses precision. No threading is used. The comparable C implementation uses Clang vector pairs.
 
-```
-glmanova-rs/
-├── Cargo.toml                            # Workspace manifest (opt-level=3, lto="fat", codegen-units=1)
-├── crates/
-│   ├── glmanova-core/                    # Pure Rust library (zero external crate dependencies)
-│   │   ├── src/
-│   │   │   ├── lib.rs                    # Public API re-exports
-│   │   │   ├── error.rs                  # GlmError enum & Result alias
-│   │   │   ├── special.rs                # Lanczos ln_gamma, Lentz beta/gamma CF, Cody erfc, F/t/chi2/Q/Dunnett
-│   │   │   ├── linalg.rs                 # Row-major Matrix, Cholesky, ginv_psd_cholesky, Householder QL eigen, RREF
-│   │   │   ├── design.rs                 # FactorSpec, ModelTerm containment, single-pass cell sufficient stats
-│   │   │   ├── glm.rs                    # FittedGlm, Type I/II/III/IV SS (Goodnight 1980), effect sizes
-│   │   │   ├── manova.rs                 # Generalized H*E^-1 MANOVA (Pillai, Wilks, HL, Roy), fused Box's M
-│   │   │   ├── repeated.rs               # Within/mixed RM-ANOVA, Helmert/Kronecker M_W, Mauchly W, GG/HF/LB
-│   │   │   ├── diagnostics.rs            # Levene, Brown-Forsythe (+ Welch df), trimmed Levene, Box's M
-│   │   │   └── posthoc.rs                # EMMEANS + Tukey HSD, Games-Howell, Bonferroni, Sidak, Dunnett, Scheffe
-│   │   └── tests/
-│   │       └── comprehensive_tests.rs    # 9 end-to-end integration tests covering all modules
-│   └── glmanova-cli/                     # Zero-dependency CLI & in-process benchmark runner
-│       └── src/
-│           ├── main.rs                   # `glmanova` CLI (CSV input, SPSS tables & JSON output)
-│           └── bench.rs                  # `glmanova-bench` in-process benchmark binary (SplitMix64)
-├── benchmarks/
-│   ├── reference.c                       # Equivalent Clang -O3 C reference for all 3 workloads
-│   ├── check.py                          # Python/NumPy/SciPy parity verifier & results.json generator
-│   └── results.json                      # Measured 15-run same-host benchmarks & numerical checksums
-└── scripts/
-    └── verify.sh                         # 100% local CI gate (zero hosted GitHub Actions)
-```
+## Resolved and verified, 2026-12-31
 
-## Key Algorithms & Invariants
+* Replaced the published generated-only timings. The original SplitMix64 workloads remain local regression checks under `benchmarks/check.py`. Their C reference omits some distribution calculations, so their timings are excluded from the empirical comparison.
+* Verified the SIPP and FF49 inputs against the upstream replication file and daily value-weighted archive. [Manifest](../data/MANIFEST.md) records dimensions, vintage and hashes. Generated long CSVs, Stata logs and build products are disposable under `target/`.
+* `./scripts/verify.sh --measure` ran Rust, Clang, NumPy, R and StataNow SE on Apple M4. [Results](../benchmarks/results.json) store nine compute and nine separate process samples per engine per workload. The maximum absolute discrepancy over both interaction F statistics, residual mean squares and df was below 9e-13. The ordinary Type III CLI agreed within 1e-10.
+* The local gate checks all nine release integration cases, the original 43 ANCOVA, 17 MANOVA and 17 repeated-measures details, and the empty-cell CLI cases. Generated detail tolerance is 1e-10 times max(1, absolute reference, absolute result).
+* Real-data checks independently compare SIPP EMMEANS and HC0–HC3, HAC and CRV1–CRV3 against statsmodels and direct observation-space calculations. Wild draws are checked for positive SEs and seed reproducibility. A scaled duplicate age column, quoted labels and a missing income exercise rank and CSV/JSON agreement. FF49 checks cover four multivariate criteria, Mauchly W, GG and the repeated interaction F against SciPy and NumPy.
+* The default local gate validates the saved medians, ratios, input hashes, empirical README tables, tracked paths and absence of hosted workflows. Only `--measure` refreshes the published measurements.
 
-1. **Single-Pass Shift-Centered Sufficient Statistics (`design.rs`):**
-   - Shifts responses by `y[0]` during one linear $O(N)$ pass, then applies the exact parallel shift $Y_c^\top Y_c = Y_{\text{sh}}^\top Y_{\text{sh}} - N \delta \delta^\top$ to prevent catastrophic cancellation without a second pass over DRAM.
-   - Const-generic scanners (`scan_no_cov_const::<D>`, `scan_fused_cell_sscp_const::<D>`) monomorphize for $D \in [1, 12]$ with general fallback for arbitrary $D$.
-2. **Reflexive Cholesky Generalized Inverse & Sequential Type I/II (`linalg.rs`, `glm.rs`):**
-   - `ginv_psd_cholesky` builds $(X^\top X)^-$ on independent pivot columns in $O(P^3/6)$ satisfying $G G^- G = G$ and $G^- G G^- = G^-$, guaranteeing exact invariance of every estimable contrast $L\hat{\beta}$ and $L G^- L^\top$.
-   - Type I runs all terms in one Forward-Doolittle pivoted-zero Cholesky pass; Type II computes $H_{\text{reg}}(C_{\text{base}} \cup C_t) - H_{\text{reg}}(C_{\text{base}})$ via one block Cholesky pass per term.
-3. **Goodnight (1980) Estimable Functions for Type III & Type IV (`glm.rs`):**
-   - Permutes canonical RREF basis of $X^\top X$ into $[B \mid E \mid A]$.
-   - Type III orthogonalizes $R^{(E)}_A$ against $\text{row}(R^{(A)}_A)$.
-   - Type IV eliminates non-participating interaction columns using $R^{(A)}$ and orthogonalizes within the residual nullspace $N_i$; reduces identically to Type III when all cells are observed.
-4. **Cancellation-Free Studentized Range & Exact Unbalanced Dunnett (`special.rs`, `posthoc.rs`):**
-   - Studentized range survival $P(Q_{k, df} \ge q)$ integrates the positive identity $a^{k-1} - (a-b)^{k-1} = b \sum_{j=0}^{k-2} a^j (a-b)^{k-2-j}$ using Cody (1969) `erfc` and adaptive Gauss-Legendre quadrature.
-   - Dunnett evaluates the exact 2D rank-1 multivariate-$t$ integral with $\rho_j = n_j / (n_j + n_c)$ for arbitrary unbalanced group sizes.
+## Open limits, 2026-12-31
 
-## Verification Receipts
-
-- **Local Gate Command:** `./scripts/verify.sh`
-- **Cargo Tests:** 9/9 passed (`test_special_functions_exact`, `test_balanced_2way_all_ss_types_identical`, `test_unbalanced_2way_exact_type_iii_vs_analytical_cell_means`, `test_empty_cell_2x3_type_iii_vs_type_iv_analytical`, `test_manova_and_box_m`, `test_repeated_measures_sphericity_and_mixed_split_plot`, `test_levene_and_all_six_posthoc_methods`, `test_ancova_emmeans_posthoc_and_fused_manova`, `test_two_way_crossed_within_subjects_rm_anova`).
-- **Cross-Implementation Parity (`benchmarks/check.py`):**
-  - `factorial_ancova`: 43 metrics verified vs Python/NumPy/SciPy (`max_rel_err = 8.80e-11`), checksum vs C (`rel_err = 1.41e-14`).
-  - `manova_multivariate`: 17 metrics verified vs Python/NumPy/SciPy (`max_rel_err = 4.52e-13`), checksum vs C (`rel_err = 3.96e-15`).
-  - `mixed_rm_anova`: 17 metrics verified vs Python/NumPy/SciPy (`max_rel_err = 1.93e-12`), checksum vs C (`rel_err = 1.04e-15`).
-  - CLI end-to-end JSON verified on empty-cell $2 \times 3$ dataset across Type I, II, III, and IV.
-- **Hosted CI Gate:** Zero `.github/workflows/*.yml` files.
+* High for equivalence claims. Direct IBM SPSS output has not been checked. The timing comparison covers only the interaction kernel. Stata additionally fits the full model. The SIPP Rust median exceeded Clang's and the FF49 advantage over NumPy was below 10×.
+* Medium for inference. A common-control Dunnett integral is approximate for correlated adjusted means with more than two treatment contrasts. Robust SEs are separate from conventional intervals and F tests. Listwise deletion, fixed effects and one-way clustering do not implement complex survey inference.
+* Medium for memory. The CLI materializes the input table. Dense SVD for robust inference requires space proportional to observations times design width.

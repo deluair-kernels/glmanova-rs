@@ -343,8 +343,12 @@ fn bench_workload<F: FnMut() -> (f64, Vec<f64>)>(
     (median, min, max, last.0, last.1)
 }
 
+mod empirical;
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if args.get(1).is_some_and(|a| a == "--empirical") {
+        return empirical::run(&args[2..]);
+    }
     let mut runs = 15usize;
     let mut warmup = 3usize;
     for i in 1..args.len() {

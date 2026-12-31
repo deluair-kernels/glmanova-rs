@@ -13,7 +13,7 @@ use crate::manova::{multivariate_tests_from_he, ManovaEffect};
 use crate::special::{chi2_sf, f_sf};
 
 /// Specification of a single within-subjects repeated-measures factor.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct WithinFactorSpec {
     pub name: String,
     pub num_levels: usize,
@@ -38,7 +38,7 @@ impl WithinFactorSpec {
 }
 
 /// Mauchly's Test of Sphericity and Epsilon corrections for one within-subjects effect.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct SphericityResult {
     pub within_effect: String,
     pub contrast_df: usize,
@@ -52,7 +52,7 @@ pub struct SphericityResult {
 }
 
 /// Single correction variant (Sphericity Assumed, GG, HF, or Lower-Bound).
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct AdjustedFTest {
     pub correction: &'static str,
     pub epsilon: f64,
@@ -65,7 +65,7 @@ pub struct AdjustedFTest {
 }
 
 /// One within-subjects or mixed (within x between) ANOVA effect.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct WithinEffectRow {
     pub source: String,
     pub within_effect: String,
@@ -84,7 +84,7 @@ pub struct WithinEffectRow {
 }
 
 /// One row of the Between-Subjects Effects table in Repeated-Measures ANOVA.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct BetweenEffectRow {
     pub source: String,
     pub ss: f64,
@@ -97,7 +97,7 @@ pub struct BetweenEffectRow {
 }
 
 /// Complete Repeated-Measures ANOVA result (pure within-subjects or mixed split-plot).
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct RepeatedMeasuresResult {
     pub ss_type: SsType,
     pub n_subjects: usize,
@@ -194,7 +194,12 @@ pub fn compute_sphericity(
 ) -> Result<SphericityResult> {
     let within_effect = within_effect.into();
     let m = e_w.rows;
-    if m <= 1 {
+    if m == 0 || m != e_w.cols || df_e < m || df_e >= n_subjects {
+        return Err(GlmError::InvalidInput(
+            "invalid contrast dimensions or residual df".into(),
+        ));
+    }
+    if m == 1 {
         return Ok(SphericityResult {
             within_effect,
             contrast_df: m,
@@ -282,7 +287,10 @@ pub fn repeated_measures_anova(
             "at least one within-subjects factor is required".into(),
         ));
     }
-    let expected_k: usize = within_factors.iter().map(|w| w.num_levels).product();
+    let expected_k = within_factors
+        .iter()
+        .try_fold(1usize, |n, w| n.checked_mul(w.num_levels))
+        .ok_or_else(|| GlmError::InvalidInput("within-factor size overflow".into()))?;
     if data.n_responses() != expected_k {
         return Err(GlmError::DimensionMismatch(format!(
             "dataset has {} response columns, but within-subjects factors require {}",
@@ -317,11 +325,7 @@ pub fn repeated_measures_anova(
         let h_b_mat = sandwich_mt_s_m(&m_avg, h_mat)?;
         let ss = h_b_mat.get(0, 0).max(0.0);
         let ms = if df_b > 0 { ss / df_b as f64 } else { 0.0 };
-        let f_val = if df_b > 0 && between_error_ms > 0.0 {
-            ms / between_error_ms
-        } else {
-            0.0
-        };
+        let f_val = if df_b > 0 { ms / between_error_ms } else { 0.0 };
         let p_val = if df_b > 0 {
             f_sf(f_val, df_b as f64, between_error_df as f64)
         } else {
@@ -401,11 +405,7 @@ pub fn repeated_measures_anova(
                 let df2 = (df_error_w as f64) * eps;
                 let ms_eff = if df1 > 0.0 { ss_eff / df1 } else { 0.0 };
                 let ms_err = if df2 > 0.0 { ss_error_w / df2 } else { 0.0 };
-                let f_val = if df1 > 0.0 && ms_err > 0.0 {
-                    ms_eff / ms_err
-                } else {
-                    0.0
-                };
+                let f_val = if df1 > 0.0 { ms_eff / ms_err } else { 0.0 };
                 let p_val = if df1 > 0.0 && df2 > 0.0 {
                     f_sf(f_val, df1, df2)
                 } else {

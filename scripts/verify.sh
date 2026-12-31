@@ -1,40 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$(dirname "$0")/.."
+case "${1:-}" in
+  ""|--measure) ;;
+  *) echo "usage: ./scripts/verify.sh [--measure]" >&2; exit 2 ;;
+esac
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT_DIR"
-
-echo "=== [1/5] Zero GitHub Actions Hosted CI Gate ==="
-if [ -d ".github/workflows" ] && find .github/workflows -maxdepth 2 \( -name '*.yml' -o -name '*.yaml' \) | grep -q .; then
-    echo "ERROR: Hosted GitHub Actions workflow files found under .github/workflows/!"
-    exit 1
+if [[ -d .github/workflows ]] && find .github/workflows -type f \( -name '*.yml' -o -name '*.yaml' \) -print | grep .; then
+  echo "Hosted workflow found" >&2
+  exit 1
 fi
-echo "PASS: Zero hosted GitHub Actions workflows."
-
-echo "=== [2/5] Release Build & Cargo Test Gate ==="
-cargo test --release
-cargo build --release --bins
-
-echo "=== [3/5] Compile Clang -O3 C Reference ==="
-clang -O3 -o target/release/glmanova-c-ref benchmarks/reference.c -lm
-
-echo "=== [4/5] Locate Python with NumPy + SciPy ==="
-PY_BIN=""
-for cand in "${PYTHON:-}" python3 /usr/local/bin/python3 /opt/homebrew/bin/python3; do
-    if [ -n "$cand" ] && command -v "$cand" >/dev/null 2>&1; then
-        if "$cand" -c "import numpy, scipy" >/dev/null 2>&1; then
-            PY_BIN="$cand"
-            break
-        fi
-    fi
-done
-if [ -z "$PY_BIN" ]; then
-    echo "ERROR: Could not find a Python interpreter with numpy and scipy installed."
-    exit 1
+if git ls-files | grep -E '(^|/)(\.status|\.prompt\.txt|\.runner\.sh|\.events\.jsonl|\.last\.md|.*\.(DONE|log|dta)|target/.*|__pycache__/.*)$'; then
+  echo "Tracked runner or build output" >&2
+  exit 1
 fi
-echo "Using Python: $PY_BIN ($("$PY_BIN" --version))"
-
-echo "=== [5/5] Cross-Implementation Parity & Benchmark Regeneration ==="
-"$PY_BIN" benchmarks/check.py
-
-echo "=== ALL LOCAL VERIFICATION GATES PASSED ==="
+git diff --check
+git diff --cached --check
+export RUSTFLAGS="-C target-cpu=native"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1
+unset PYTHONOPTIMIZE
+PY_BIN="${PYTHON:-/tmp/sota-venv/bin/python}"
+if ! command -v "$PY_BIN" >/dev/null; then PY_BIN=python3; fi
+"$PY_BIN" -c 'import numpy, scipy, pandas, statsmodels'
+cargo test --locked --release
+cargo build --locked --release --bins
+clang -O3 -mcpu=native benchmarks/reference.c -lm -o target/release/glmanova-c-ref
+clang -O3 -mcpu=native benchmarks/interaction.c -lm -o target/interaction
+BENCH_RUNS=1 BENCH_WARMUP=1 "$PY_BIN" benchmarks/check.py
+if [[ "${1:-}" == --measure ]]; then
+  "$PY_BIN" benchmarks/measure.py
+fi
+"$PY_BIN" benchmarks/validate.py "$@"
+echo "All local verification gates passed."

@@ -17,3 +17,5 @@ path = "src/bench.rs"
 
 [dependencies]
 glmanova-core = { path = "../glmanova-core" }
+csv = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }

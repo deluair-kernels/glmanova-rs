@@ -1,113 +1,96 @@
 # glmanova-rs
 
-Zero-dependency Rust implementation of the General Linear Model (GLM) targeting exact numerical parity with **IBM SPSS Base & Advanced Statistics** (`UNIANOVA`, `GLM` Multivariate / MANOVA, and `GLM` Repeated Measures).
+Fixed-effects ANOVA, ANCOVA, MANOVA and repeated measures in Rust. The library exposes model matrices, estimable contrasts and residual SSCPs. The CLI reads CSV or JSON records and emits tables or JSON.
 
-## Implemented Methods
+## Empirical results
 
-- **Unbalanced Factorial ANOVA & ANCOVA** (`Type I`, `Type II`, `Type III`, and `Type IV` Sums of Squares):
-  - Overparameterized design matrix with rank-revealing sequential Cholesky generalized inverse $(X^\top X)^-$ and canonical row-space basis $H = \text{RREF}(X^\top X)$.
-  - **Type I (Sequential):** Single-pass Forward-Doolittle pivoted-zero Cholesky orthogonal projection $H_{\text{I}}(T_t) = \sum_{i \in C_t} z_i z_i^\top$.
-  - **Type II (Hierarchical):** Block Cholesky increment $H_{\text{II}}(T_t) = H_{\text{reg}}(C_{\text{base}} \cup C_t) - H_{\text{reg}}(C_{\text{base}})$ where $C_{\text{base}}$ excludes all effects containing $T_t$.
-  - **Type III (Partial / Goodnight 1980):** Exact estimable-function matrix $L_{\text{III}}$ constructed by permuting columns into $[B \mid E \mid A]$ (non-containing, target, containing effects), reducing to RREF, and orthogonalizing the $A$-block of $R^{(E)}$ against $\text{row}(R^{(A)})$:
-    $$L_{\text{III}}(E) = R^{(E)} - R^{(E)}_A \left(R^{(A)}_A\right)^+ R^{(A)}, \qquad H = (L\hat{B})^\top \left[L (X^\top X)^- L^\top\right]^+ (L\hat{B}).$$
-  - **Type IV (Empty-Cell Balanced Comparisons / Goodnight 1980):** Projects non-participating interaction columns to zero via $R^{(A)}$ and orthogonalizes within the residual nullspace so comparisons remain balanced across available cells when empty cells exist; reduces identically to Type III when all cells are observed.
-  - **Effect sizes:** $\eta_p^2 = \frac{SS_E}{SS_E + SS_{\text{err}}}$, $\eta^2 = \frac{SS_E}{SS_{\text{tot}}}$, $\omega_p^2 = \frac{SS_E - df_E MS_{\text{err}}}{SS_E + (N - df_E) MS_{\text{err}}}$, $\omega^2 = \frac{SS_E - df_E MS_{\text{err}}}{SS_{\text{tot}} + MS_{\text{err}}}$, and Cohen's $f$.
+The [input manifest](data/MANIFEST.md) identifies the sources, files and checksums verified on 2026-12-31. Both analyses use every observation once.
 
-- **MANOVA (`H * E^-1` Generalized Eigenproblem):**
-  - Cholesky whitening $E = L_E L_E^\top \implies M = L_E^{-1} H L_E^{-\top}$ followed by Householder tridiagonalization + implicit QL with Wilkinson shifts (symmetric eigendecomposition fallback for semi-definite $E$).
-  - All four criteria with SPSS/R exact and Rao $F$-approximations and partial $\eta_p^2$:
-    - **Pillai's Trace:** $V = \sum_{i=1}^s \frac{\lambda_i}{1 + \lambda_i}$
-    - **Wilks' Lambda:** $\Lambda = \prod_{i=1}^s \frac{1}{1 + \lambda_i}$ (Rao's $F$)
-    - **Hotelling-Lawley Trace:** $T = \sum_{i=1}^s \lambda_i$
-    - **Roy's Largest Root:** $\Theta = \lambda_1$ (upper-bound $F$)
-  - Fused single-pass `FittedGlm::fit_manova_with_box_m` accumulates GLM Gram matrices and per-cell covariances in one linear scan.
+* **SIPP 1991.** Does the association between 401(k) eligibility (`e401`) and income (`inc`) differ by marital status (`marr`)? Cell means below use the recorded income units. The fit divides income by 1,000, so its residual mean square is in squared thousands. This unweighted comparison is descriptive. Eligibility was not randomly assigned.
+* **FF49.** Do changes in mean daily returns across the 2020-01-01 split differ by industry? Each of 6,748 trading dates contributes 49 value-weighted returns as decimals. The split defines a computational workload. Common market shocks and serial dependence make the ordinary independent-error F reference distribution unsuitable for financial inference.
 
-- **Within-Subjects & Mixed Split-Plot Repeated-Measures ANOVA:**
-  - Arbitrary between-subjects factors/covariates crossed with arbitrary multi-way within-subjects factors via orthonormal Helmert/Kronecker contrast matrices $M_W$ ($M_W^\top M_W = I_{m_W}$).
-  - **Mauchly's Test of Sphericity:** $W = \frac{\det(E_W)}{(\text{tr}(E_W)/m)^m}$, $\chi^2 = -df_E \left(1 - \frac{2m^2 + m + 2}{6 m \, df_E}\right) \ln W$, $df = \frac{m(m+1)}{2} - 1$.
-  - **df Corrections:** Greenhouse-Geisser $\hat{\varepsilon}_{GG} = \frac{(\text{tr}(E_W))^2}{m\,\text{tr}(E_W^2)}$, Huynh-Feldt $\tilde{\varepsilon}_{HF} = \min\!\left(1, \frac{N m \hat{\varepsilon}_{GG} - 2}{m (df_E - m \hat{\varepsilon}_{GG})}\right)$, and Lower-Bound $\varepsilon_{LB} = 1/m$, plus full within-subjects multivariate tests.
+<!-- empirical -->
+| marr | e401 | Records | Mean inc |
+|---:|---:|---:|---:|
+| 0 | 0 | 2,713 | 22,167.41 |
+| 0 | 1 | 1,205 | 32,552.60 |
+| 1 | 0 | 3,520 | 38,681.64 |
+| 1 | 1 | 2,477 | 53,822.67 |
 
-- **Homogeneity Diagnostics:**
-  - **Levene's Test** (mean-centered, zero-bucketing two-pass O(N)), **Brown-Forsythe Test** (median-centered via O(n) quickselect, standard df and SPSS Welch-Satterthwaite adjusted df), trimmed-mean Levene, and **Box's M Test** (exact $F$ and $\chi^2$ approximations via Cholesky log-determinant).
+The eligibility gap in mean income is 10,385.19 for `marr=0` and 15,141.03 for `marr=1`. The difference between those gaps is **4,755.84** in the original income units. The calculation uses unrounded cell means.
 
-- **Estimated Marginal Means (EMMEANS) & Post-Hoc Contrasts:**
-  - Unweighted marginal least-squares means with estimability checking (`estimable: false` when empty cells prevent estimation) and covariate evaluation at sample grand means or custom values.
-  - All six multiple comparison procedures: **Tukey HSD / Tukey-Kramer** (cancellation-free Studentized Range survival quadrature), **Games-Howell** (unequal variances & Welch-Satterthwaite df), **Bonferroni**, **Sidak**, **Dunnett** (exact unbalanced rank-1 multivariate-$t$ 2D Gauss-Legendre integral with $\rho_j = \frac{n_j}{n_j + n_c}$), and **Scheffe**.
+| Interaction | N | df | Error df | F | Residual MS | Partial η² |
+|---|---:|---:|---:|---:|---:|---:|
+| SIPP | 9,915 | 1 | 9911 | 25.000209157 | 479.6295445 | 0.0025161241 |
+| FF49 | 330,652 | 48 | 330554 | 0.622236495 | 0.0002860359917 | 9.0347275e-05 |
 
-## Benchmarks
+## Same-host timings
 
-Measured in-process on the same host (**Apple M4, arm64, Darwin 25.6.0**, `rustc 1.101.0`, `Apple clang 21.0.0`, Python `3.13.3` / NumPy `2.2.6` / SciPy `1.15.3`), 15 timed runs after 3 warmups, with bit-identical SplitMix64 datasets and asserted numerical checksum parity across Rust, Clang `-O3` (`benchmarks/reference.c`), and Python/NumPy/SciPy (`benchmarks/check.py`). Source data: [`benchmarks/results.json`](benchmarks/results.json).
+Each entry is the median of 9 samples on Apple M4. Times are milliseconds per fit. Ratios divide each engine’s time by Rust’s time. The final column gives the maximum absolute difference from Rust across F, residual MS and both degrees of freedom.
 
-| Workload | Rust Median | Clang `-O3` Median | Python/SciPy Median | vs Python/SciPy | vs Clang `-O3` | Max Rel Err (vs SciPy) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Unbalanced 3-Way ANCOVA** ($N=12{,}000$, $3\times 4\times 2$ + 2 covs, Type I/II/III + Levene + BF + EMMEANS + Games-Howell) | **2.0161 ms** | 2.1040 ms | 463.1992 ms | **229.75x** | **1.04x** | `8.80e-11` (43 metrics) |
-| **2-Way MANOVA + Box's M** ($N=10{,}000$, $3\times 4$, $p=8$ DVs, Type III $H E^{-1}$ + Pillai/Wilks/HL/Roy) | **0.0760 ms** | 0.1430 ms | 1.4337 ms | **18.85x** | **1.88x** | `4.52e-13` (17 metrics) |
-| **Mixed Split-Plot RM-ANOVA** ($N=4{,}000$, $2\times 3$ between $\times$ $6$ within, Mauchly + GG/HF/LB + multivariate) | **0.0265 ms** | 0.0220 ms | 0.6993 ms | **26.43x** | **0.83x** | `1.93e-12` (17 metrics) |
+| Input | Engine | Compute ms | Wall ms | Compute ratio | Wall ratio | Max abs. diff |
+|---|---|---:|---:|---:|---:|---:|
+| SIPP | Rust | 0.001121 | 2.628 | 1.00× | 1.00× | 0 |
+| SIPP | Clang | 0.001010 | 2.563 | 0.90× | 0.98× | 0 |
+| SIPP | NumPy | 0.016548 | 51.854 | 14.77× | 19.73× | 1.49e-13 |
+| SIPP | R | 0.066667 | 125.044 | 59.49× | 47.58× | 1.14e-13 |
+| SIPP | Stata | 4.250000 | 690.192 | 3792.78× | 262.61× | 8.99e-13 |
+| FF49 | Rust | 0.034406 | 12.088 | 1.00× | 1.00× | 0 |
+| FF49 | Clang | 0.038438 | 19.350 | 1.12× | 1.60× | 2.22e-16 |
+| FF49 | NumPy | 0.220934 | 69.079 | 6.42× | 5.71× | 2.33e-15 |
+| FF49 | R | 1.600000 | 178.407 | 46.50× | 14.76× | 1.55e-15 |
+| FF49 | Stata | 671.000000 | 1344.532 | 19502.13× | 111.23× | 2.33e-15 |
+<!-- empirical -->
 
-*Note on C reference scope:* In `factorial_ancova`, Rust also computes all 6 exact 2D Studentized Range $p$-values and 95% confidence intervals (and in `mixed_rm_anova`, Rust additionally computes all 17 exact regularized-beta/gamma $F$ and $\chi^2$ $p$-values), which `benchmarks/reference.c` omits.
+[Raw samples, versions, checksums and absolute errors](benchmarks/results.json) cover Rust 1.101.0, Apple Clang 21.0.0, Python 3.12.13 with NumPy 2.6.0, R 4.6.2 and StataNow 19.5 SE. Rust was faster than Clang on FF49 and slower on SIPP. FF49 fell short of a 10× compute advantage over NumPy.
+
+### What was timed
+
+All engines estimate the same complete K × 2 interaction. For stratum i, let dᵢ be the difference of its two cell means and wᵢ = 1 / (1/nᵢ₀ + 1/nᵢ₁). The interaction SS is the weighted sum of squared deviations of dᵢ from their weighted mean. Dividing by K − 1 and by the pooled within-cell mean square gives F. The [validation script](benchmarks/validate.py) also fits the full Type III model and checks the interaction against this calculation.
+
+* [Rust](crates/glmanova-core/src/grouped.rs) and [C](benchmarks/interaction.c) use blocked, shifted sums and sums of squares on contiguous cells with a second pass for cancellation. Both run on one thread with native CPU optimization. Rust uses release level 3, fat LTO and one codegen unit. Clang uses `-O3 -mcpu=native` and explicit vector pairs.
+* [NumPy](benchmarks/bench_numpy.py) uses grouped reductions and a residual dot product. [R](benchmarks/bench.R) uses cell means and sample variances. [Stata](benchmarks/bench_stata.do) runs `anova y a##b` and `testparm i.a#i.b`. Stata fits the full model and computes further statistics. Its ratios include that extra work. These timings apply only to this interaction, with no speed claim for general MANOVA, post-hoc tests or SPSS.
+* [Measurement](benchmarks/measure.py) prepares the same sorted three-column CSV for all engines before timing. Compute samples follow one warmup fit and exclude import, grouping for the specialized kernels, process launch and output. Each sample averages the recorded number of repetitions to resolve short durations. Stata uses `timer on 1` and `timer off 1`. Wall samples independently launch a fresh process, import the CSV, fit once and exit. They include any runtime and package startup. No warmup or batch time is divided into wall measurements.
 
 ## Usage
 
-### Library (`glmanova-core`)
-
-Zero external crate dependencies (`std` only).
-
-```rust
-use glmanova_core::{
-    DesignLayout, FactorSpec, FactorialDataset, FittedGlm,
-    PostHocMethod, SsType, WithinFactorSpec, repeated_measures_anova,
-};
-
-// Unbalanced 2-way ANCOVA with Type III SS, EMMEANS, and Tukey HSD
-let factors = vec![FactorSpec::new("Drug", 3)?, FactorSpec::new("Sex", 2)?];
-let data = FactorialDataset::new(
-    n_obs, factors.clone(), factor_codes,
-    vec!["Age".into()], covariates,
-    vec!["Score".into()], responses,
-)?;
-let layout = DesignLayout::full_factorial(factors, vec!["Age".into()], true)?;
-let glm = FittedGlm::fit(&data, layout)?;
-
-let anova = glm.anova_table(0, SsType::TypeIII)?;
-let emm = glm.emmeans(0, &[0], None, 0.05)?;
-let tukey = glm.posthoc_emmeans(0, &emm, PostHocMethod::TukeyHsd, 0.05)?;
-```
-
-### CLI (`glmanova`)
-
 ```bash
-cargo build --release --bins
+cargo build --locked --release --bins
+glm=target/release/glmanova
+sipp=data/sipp1991_401k.csv
 
-# Factorial ANOVA / ANCOVA (Type I, II, III, or IV) with EMMEANS & Post-Hoc
-./target/release/glmanova anova --csv data.csv --factors A,B --covariates X1 --dv Y --ss III --emmeans A --posthoc tukey
+"$glm" anova --csv "$sipp" --dv inc --factors marr,e401 --ss III
+"$glm" anova --csv "$sipp" --dv inc --factors marr,e401 --covariates age,educ \
+  --emmeans e401 --se hc3 --posthoc bonferroni --json
+"$glm" posthoc --csv "$sipp" --group marr --dv inc --method games-howell --json
+"$glm" manova --csv "$sipp" --factors marr,e401 --dvs inc,net_tfa --json
 
-# MANOVA + Box's M
-./target/release/glmanova manova --csv data.csv --factors A,B --dvs Y1,Y2,Y3 --ss III
-
-# Mixed Split-Plot Repeated-Measures ANOVA
-./target/release/glmanova rm-anova --csv data.csv --factors Group --within Time:4 --dvs T0,T1,T2,T3 --ss III
-
-# Direct Post-Hoc (Tukey HSD, Games-Howell, Bonferroni, Sidak, Dunnett, Scheffe)
-./target/release/glmanova posthoc --csv data.csv --group Drug --dv Score --method games-howell --alpha 0.05
+# Each trading date is one row with three matched returns.
+gzip -dc data/ff49_daily_2000_2026.csv.gz > target/ff49.csv
+"$glm" rm-anova --csv target/ff49.csv --within Industry:3 --dvs Agric,Food,Soda --json
 ```
 
-## Local Verification & Benchmarks
+Replace `--csv PATH` with `--input-json PATH` for a JSON array of objects. Use scalar values and JSON null for missing fields. CSV supports quoted delimiters, embedded newlines and escaped quotes. Empty fields, absent JSON keys, dots, NA, N/A, NaN and null in selected columns cause listwise deletion, reported on stderr. Other malformed numeric values and infinities fail. Factor levels follow first appearance after deletion. Dunnett's `--control` is zero-based. JSON renders undefined or infinite statistics as null.
 
-All CI runs locally via [`scripts/verify.sh`](scripts/verify.sh) (zero hosted GitHub Actions):
+### Statistical scope
+
+* `FittedGlm::fit` accepts a `FactorialDataset` and `DesignLayout`. Type I follows term order, Type II excludes containing terms, and Types III and IV construct estimable hypotheses. Type IV depends on level order with empty cells. Inspect zero df and EMMEANS estimability before interpreting a contrast. The CLI orders covariates before factorial terms. ANOVA reports η², partial η², ω² and partial ω² in JSON.
+* MANOVA uses Cholesky whitening and symmetric eigenvalues for Pillai, Wilks, Hotelling–Lawley and Roy. The output distinguishes exact F cases and approximations, including Rao's transformation and Roy's upper bound. Singular residual SSCPs are rejected. Diagnostics include Levene, median-centered Brown–Forsythe and Box's M when defined.
+* Repeated measures use orthonormal Helmert contrasts and support crossed within factors and between-subject effects. List DVs with the last within factor varying fastest. JSON includes Mauchly's W, assumed sphericity, Greenhouse–Geisser, Huynh–Feldt and lower-bound tests.
+* EMMEANS average equally over other factor levels at the sample covariate means. The library also accepts custom covariate values. Post-hoc options include Tukey–Kramer, Bonferroni, Sidak, Dunnett and Scheffé. Games–Howell uses raw group variances via `posthoc`. Dunnett's common-control integral assumes independent group means. For correlated adjusted means with more than two treatment contrasts its correlation model is approximate.
+* `ContrastInference::standard_error` accepts any estimable coefficient contrast. For EMMEANS use `--se hc0` through `hc3`, `--se crv1` through `crv3` with `--cluster COLUMN`, `--se hac --lags L` or `--se wild --draws B --seed S`. These return additional standard errors. Classical F tests, intervals and post-hoc adjustments retain their original covariance assumptions. HAC uses Bartlett weights in retained row order. The fixed-design wild bootstrap uses Rademacher multipliers on OLS residuals.
+
+### Limits
+
+Fixed effects only. Complex survey weights, random effects, likelihood-based missing-data models and cross-classified clustering are outside this implementation. The full factorial builder limits expanded designs to 4,096 columns. Robust inference constructs a dense observation design. Direct IBM SPSS output parity remains unverified.
+
+## Local verification
 
 ```bash
 ./scripts/verify.sh
+./scripts/verify.sh --measure
 ```
 
-This runs `cargo test --release`, compiles the release binaries and Clang `-O3` C reference, verifies cross-implementation numerical parity against Python/NumPy/SciPy and C, and regenerates `benchmarks/results.json`.
+The first command runs locked release tests, the original generated regression cases, real-data checks, and validation of the saved timings and Markdown tables. It requires Rust, Clang and Python with NumPy, SciPy, pandas and statsmodels. Set `PYTHON` to select an interpreter. The second command regenerates the timing receipt and tables on macOS and requires R with data.table and licensed StataNow SE. Set `RSCRIPT` or `STATA` to override their executable paths. Verification is entirely local.
 
-## Limitations
-
-- **Fixed-effects GLM only:** Random effects, mixed-effects REML/ML (`MIXED`), and nested random slopes are outside scope.
-- **Repeated-measures missingness:** Subjects with missing repeated-measures cells must be imputed or filtered prior to `repeated_measures_anova` (matching SPSS GLM listwise deletion).
-- **Type IV level-ordering sensitivity:** Consistent with SAS/SPSS PROC GLM, when empty cells exist in multi-way designs, Type IV estimable contrast selection depends on factor level ordering.
-- **Single-threaded execution:** All kernels execute single-threaded; multi-core parallelism is unnecessary for standard experimental tables ($N \le 10^5$) where single-pass execution finishes in sub-millisecond to low-millisecond time.
-
-## License
-
-MIT — see [`LICENSE`](LICENSE).
+[Codebase ledger](docs/CODEBASE_LEDGER.md) · [MIT license for code](LICENSE)

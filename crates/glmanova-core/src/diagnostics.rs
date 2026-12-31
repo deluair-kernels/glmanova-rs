@@ -9,7 +9,7 @@ use crate::linalg::{accum_outer_upper, log_det_spd, Matrix};
 use crate::special::{chi2_sf, f_sf};
 
 /// Centering strategy for Levene / Brown-Forsythe test.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(serde::Serialize, Debug, Clone, Copy, PartialEq)]
 pub enum LeveneCenter {
     /// Classic Levene (1960): group mean.
     Mean,
@@ -20,7 +20,7 @@ pub enum LeveneCenter {
 }
 
 /// Result of a Levene or Brown-Forsythe test of homogeneity of variances.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct LeveneResult {
     pub center: LeveneCenter,
     pub f_value: f64,
@@ -35,7 +35,7 @@ pub struct LeveneResult {
 }
 
 /// Result of Box's M test of equality of covariance matrices across groups.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct BoxMResult {
     pub box_m: f64,
     pub f_value: f64,

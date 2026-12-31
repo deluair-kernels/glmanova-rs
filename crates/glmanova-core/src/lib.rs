@@ -38,3 +38,9 @@ pub use repeated::{
     compute_sphericity, repeated_measures_anova, AdjustedFTest, BetweenEffectRow,
     RepeatedMeasuresResult, SphericityResult, WithinEffectRow, WithinFactorSpec,
 };
+
+mod grouped;
+mod svd;
+pub use grouped::{Interaction, grouped_interaction};
+mod inference;
+pub use inference::{ContrastInference, SeMethod};

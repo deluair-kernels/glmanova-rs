@@ -8,3 +8,5 @@ repository.workspace = true
 description.workspace = true
 
 [dependencies]
+nalgebra = { version = "0.33", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }

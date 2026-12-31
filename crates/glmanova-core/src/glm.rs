@@ -13,7 +13,7 @@ use crate::linalg::{
 use crate::special::f_sf;
 
 /// Sum-of-Squares type following SAS/SPSS GLM definitions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SsType {
     /// Sequential (order-dependent) sums of squares.
     TypeI,
@@ -26,7 +26,7 @@ pub enum SsType {
 }
 
 /// Single row of a univariate ANOVA/ANCOVA table.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct AnovaRow {
     pub source: String,
     pub ss: f64,
@@ -42,7 +42,7 @@ pub struct AnovaRow {
 }
 
 /// Complete univariate ANOVA / ANCOVA result for one dependent variable.
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, Debug, Clone)]
 pub struct AnovaTable {
     pub response_name: String,
     pub ss_type: SsType,
@@ -65,6 +65,7 @@ pub struct AnovaTable {
 /// parameter estimates, residual SSCP matrix E, and design layout.
 #[derive(Debug, Clone)]
 pub struct FittedGlm {
+    pub(crate) compact: Option<crate::svd::Compact>,
     pub layout: DesignLayout,
     pub n_obs: usize,
     pub n_responses: usize,
@@ -93,8 +94,22 @@ pub struct FittedGlm {
 impl FittedGlm {
     /// Fit a GLM from a `FactorialDataset` and `DesignLayout`.
     pub fn fit(data: &FactorialDataset, layout: DesignLayout) -> Result<Self> {
+        layout.validate(data)?;
         let stats: GramSufficientStats = build_gram_sufficient_stats(data, &layout);
-        Self::from_sufficient_stats(data.n_obs, data.response_names.clone(), layout, stats)
+        if data.n_covariates() > 0 {
+            return Self::fit_svd(data, layout, stats);
+        }
+        let fit =
+            Self::from_sufficient_stats(data.n_obs, data.response_names.clone(), layout, stats)?;
+        if (0..fit.n_responses).any(|j| {
+            fit.total_sscp.get(j, j) > 0.
+                && fit.error_sscp.get(j, j) < 1e-9 * fit.total_sscp.get(j, j)
+        }) {
+            let layout = fit.layout;
+            let stats = build_gram_sufficient_stats(data, &layout);
+            return Self::fit_svd(data, layout, stats);
+        }
+        Ok(fit)
     }
 
     pub(crate) fn from_sufficient_stats(
@@ -173,6 +188,7 @@ impl FittedGlm {
             cov_grand_mean: stats.cov_grand_mean,
             cell_counts: stats.cell_counts,
             row_basis,
+            compact: None,
         })
     }
 
@@ -180,6 +196,25 @@ impl FittedGlm {
     pub fn is_estimable(&self, l: &[f64]) -> bool {
         if l.len() != self.layout.total_cols {
             return false;
+        }
+        if l.iter().any(|v| !v.is_finite()) {
+            return false;
+        }
+        if self.compact.is_some() {
+            let mut remaining = l.to_vec();
+            for i in 0..self.row_basis.rows {
+                let row = self.row_basis.row(i);
+                if let Some(j) = row.iter().position(|&x| x != 0.) {
+                    let weight = remaining[j] / row[j];
+                    for (v, &a) in remaining.iter_mut().zip(row) {
+                        *v -= weight * a;
+                    }
+                }
+            }
+            return remaining
+                .iter()
+                .zip(l)
+                .all(|(v, x)| v.abs() <= 1e-8 * x.abs().max(1.));
         }
         // l is estimable iff l^T * (X^T X)^+ * (X^T X) == l^T
         // Compute v = G^+ * l, then w = G * v, check ||w - l|| <= tol * ||l||
@@ -204,8 +239,15 @@ impl FittedGlm {
     /// Compute the exact estimable hypothesis matrix L (df_h x P) for term `term_idx`
     /// under Type III or Type IV (Goodnight 1980 / SPSS GLM exact algorithm).
     pub fn build_estimable_l(&self, term_idx: usize, ss_type: SsType) -> Result<Matrix> {
+        if matches!(ss_type, SsType::TypeI | SsType::TypeII) {
+            return Err(GlmError::InvalidInput("L requires Type III or IV".into()));
+        }
         let p = self.layout.total_cols;
-        let target = &self.layout.terms[term_idx];
+        let target = self
+            .layout
+            .terms
+            .get(term_idx)
+            .ok_or_else(|| GlmError::InvalidInput("term index out of bounds".into()))?;
 
         // Partition model terms into:
         // - before_cols: effects that do NOT contain `target` and are not `target`
@@ -441,6 +483,9 @@ impl FittedGlm {
         if added_cols.is_empty() {
             return Ok((Matrix::zeros(d, d), 0));
         }
+        if let Some(c) = &self.compact {
+            return Ok(c.increment(base_cols, added_cols, use_raw));
+        }
         let nb = base_cols.len();
         let m = nb + added_cols.len();
         let mut all_cols = Vec::with_capacity(m);
@@ -487,9 +532,14 @@ impl FittedGlm {
         Ok((h, df))
     }
 
-    /// Compute ALL Type I (sequential) hypothesis SSCP matrices in a SINGLE O(P^3/6) Cholesky pass!
+    /// Compute sequential hypotheses by compact projections or a shared Cholesky pass.
     pub fn all_type1_sscp(&self) -> Result<Vec<(Matrix, usize)>> {
         let d = self.n_responses;
+        if self.compact.is_some() {
+            return (0..self.layout.terms.len())
+                .map(|i| self.term_hypothesis_sscp(i, SsType::TypeI))
+                .collect();
+        }
         let (z_raw, piv_raw) = sequential_cholesky_projection(&self.xtx, &self.xty_raw, 1e3)?;
         let (z_cen, piv_cen) = if self.layout.has_intercept {
             sequential_cholesky_projection(&self.xtx, &self.xty_centered, 1e3)?
@@ -532,8 +582,16 @@ impl FittedGlm {
 
     /// Compute the exact Hypothesis SSCP matrix H (D x D) and hypothesis df for term `term_idx`
     /// under any of Type I, II, III, or IV SS.
-    pub fn term_hypothesis_sscp(&self, term_idx: usize, ss_type: SsType) -> Result<(Matrix, usize)> {
-        let target = &self.layout.terms[term_idx];
+    pub fn term_hypothesis_sscp(
+        &self,
+        term_idx: usize,
+        ss_type: SsType,
+    ) -> Result<(Matrix, usize)> {
+        let target = self
+            .layout
+            .terms
+            .get(term_idx)
+            .ok_or_else(|| GlmError::InvalidInput("term index out of bounds".into()))?;
         let use_raw = target.is_intercept() || !self.layout.has_intercept;
 
         match ss_type {
@@ -592,7 +650,7 @@ impl FittedGlm {
         } else {
             self.model_rank
         };
-        let corrected_model_f = if corrected_model_df > 0 && error_ms > 0.0 {
+        let corrected_model_f = if corrected_model_df > 0 {
             (corrected_model_ss / corrected_model_df as f64) / error_ms
         } else {
             0.0
@@ -630,11 +688,7 @@ impl FittedGlm {
             };
             let ss = h.get(dv_idx, dv_idx).max(0.0);
             let ms = if df > 0 { ss / df as f64 } else { 0.0 };
-            let f_value = if df > 0 && error_ms > 0.0 {
-                ms / error_ms
-            } else {
-                0.0
-            };
+            let f_value = if df > 0 { ms / error_ms } else { 0.0 };
             let p_value = if df > 0 {
                 f_sf(f_value, df as f64, error_df as f64)
             } else {

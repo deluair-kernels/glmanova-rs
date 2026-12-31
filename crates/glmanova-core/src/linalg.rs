@@ -50,7 +50,7 @@ pub fn accum_outer_upper(dst: &mut [f64], v: &[f64], d: usize) {
 }
 
 /// Flat row-major dense matrix of `f64`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, Debug, Clone, PartialEq)]
 pub struct Matrix {
     pub rows: usize,
     pub cols: usize,
@@ -306,7 +306,7 @@ pub fn cholesky(a: &Matrix) -> Result<Matrix> {
                 sum -= li[k] * lj[k];
             }
             if i == j {
-                if sum <= 1e-14 * a.get(i, i).abs().max(1.0) {
+                if sum <= 1e-14 * a.get(i, i).abs() {
                     return Err(GlmError::SingularMatrix(format!(
                         "matrix not positive definite at pivot {i} (val={sum:.3e})"
                     )));
@@ -742,7 +742,7 @@ pub fn pinv_sym(a: &Matrix, tol_scale: f64) -> Result<(Matrix, usize)> {
         .iter()
         .map(|v| v.abs())
         .fold(0.0_f64, f64::max);
-    let tol = tol_scale * (n as f64).max(1.0) * f64::EPSILON * max_ev.max(1.0);
+    let tol = tol_scale * (n as f64).max(1.0) * f64::EPSILON * max_ev;
 
     let mut rank = 0usize;
     let mut pinv = Matrix::zeros(n, n);
@@ -798,7 +798,7 @@ pub fn generalized_eigen_he(h: &Matrix, e: &Matrix) -> Result<Vec<f64>> {
         .iter()
         .copied()
         .fold(0.0_f64, f64::max);
-    let tol = 1e-12 * max_e.max(1.0);
+    let tol = 1e-12 * max_e;
     let mut e_inv_sqrt = Matrix::zeros(p, p);
     for k in 0..p {
         if eig_e.eigenvalues[k] > tol {

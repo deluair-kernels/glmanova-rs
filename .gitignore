@@ -1,7 +1,6 @@
 # Rust build artifacts
 /target/
 target/
-Cargo.lock
 
 # Python cache
 __pycache__/
@@ -21,3 +20,6 @@ __pycache__/
 .DS_Store
 *.swp
 *.swo
+
+*.log
+*.dta
