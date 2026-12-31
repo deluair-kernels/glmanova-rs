@@ -1,0 +1,23 @@
+# Rust build artifacts
+/target/
+target/
+Cargo.lock
+
+# Python cache
+__pycache__/
+*.py[cod]
+.venv/
+
+# Runner / agent harness artifacts (never commit)
+.status
+.prompt.txt
+.runner.sh
+.run.log
+.events.jsonl
+.last.md
+*.DONE
+
+# OS / editor noise
+.DS_Store
+*.swp
+*.swo

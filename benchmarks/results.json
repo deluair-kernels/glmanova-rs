@@ -1,0 +1,72 @@
+{
+  "project": "glmanova-rs",
+  "runs": 15,
+  "warmup": 3,
+  "environment": {
+    "cpu": "Apple M4",
+    "arch": "arm64",
+    "os": "Darwin 25.6.0",
+    "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+    "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+    "python": "3.13.3",
+    "numpy": "2.2.6",
+    "scipy": "1.15.3"
+  },
+  "workloads": {
+    "factorial_ancova": {
+      "rust_median_ms": 2.0161,
+      "rust_min_ms": 2.0048,
+      "rust_max_ms": 2.0301,
+      "c_o3_median_ms": 2.104,
+      "c_o3_min_ms": 2.09,
+      "python_scipy_median_ms": 463.1992,
+      "python_scipy_min_ms": 462.8338,
+      "speedup_vs_python_scipy": 229.75,
+      "speedup_vs_c_o3": 1.04,
+      "checksum_rust": 493655.95610926574,
+      "checksum_c": 493655.95610925875,
+      "checksum_python": 493655.9561092598,
+      "rel_err_rust_vs_c": 1.4149367030163104e-14,
+      "rel_err_rust_vs_python": 1.2026961975638639e-14,
+      "max_detail_rel_err_rust_vs_python": 8.801322567897589e-11,
+      "detail_count_verified": 43
+    },
+    "manova_multivariate": {
+      "rust_median_ms": 0.076,
+      "rust_min_ms": 0.0758,
+      "rust_max_ms": 0.0805,
+      "c_o3_median_ms": 0.143,
+      "c_o3_min_ms": 0.142,
+      "python_scipy_median_ms": 1.4337,
+      "python_scipy_min_ms": 1.4118,
+      "speedup_vs_python_scipy": 18.85,
+      "speedup_vs_c_o3": 1.88,
+      "checksum_rust": 7356.794919346462,
+      "checksum_c": 7356.794919346433,
+      "checksum_python": 7356.794919346592,
+      "rel_err_rust_vs_c": 3.956047541871553e-15,
+      "rel_err_rust_vs_python": 1.7678587452738503e-14,
+      "max_detail_rel_err_rust_vs_python": 4.515832152662824e-13,
+      "detail_count_verified": 17
+    },
+    "mixed_rm_anova": {
+      "rust_median_ms": 0.0265,
+      "rust_min_ms": 0.026,
+      "rust_max_ms": 0.0278,
+      "c_o3_median_ms": 0.022,
+      "c_o3_min_ms": 0.021,
+      "python_scipy_median_ms": 0.6993,
+      "python_scipy_min_ms": 0.6912,
+      "speedup_vs_python_scipy": 26.43,
+      "speedup_vs_c_o3": 0.83,
+      "checksum_rust": 337286.69959238777,
+      "checksum_c": 337286.6995923881,
+      "checksum_python": 337286.69959238876,
+      "rel_err_rust_vs_c": 1.0354572709296556e-15,
+      "rel_err_rust_vs_python": 2.9337956009673577e-15,
+      "max_detail_rel_err_rust_vs_python": 1.926347970027109e-12,
+      "detail_count_verified": 17
+    }
+  },
+  "parity_status": "PASS"
+}
